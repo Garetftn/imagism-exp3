@@ -281,12 +281,13 @@ else:
 
 # add the text
 df_sentences_love['text'] = units_clean_merve
+print("df_sentences_love:",len(df_sentences_love))
 
 # %% 
 # we get imageable and non imageable sentences as reference points
 # cocnat the two dfs
 df_sentences_all = pd.concat([df_sentences, df_sentences_love])
-
+print("len(df_sentences_all",len(df_sentences_all))
 # make pd print all
 pd.set_option('display.max_colwidth', None)
 

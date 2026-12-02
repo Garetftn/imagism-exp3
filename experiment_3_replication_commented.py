@@ -40,77 +40,9 @@ from scipy.special import softmax
 from scipy.stats import ttest_ind
 from scipy.stats import mannwhitneyu
 from datasets import load_dataset
+from save_love import save_love
 
 # =============================================================================
-def load_love(exclude_poets=(), start_id=0, group='modern_love'):
-    """merve/poetry -> Modern Love lines, cleaned exactly like experiment_3.py (L168-230).
-    Same columns as load_poetry: group, poet, title, poem_id, line_no, text
-
-    从 Hugging Face 的 merve/poetry 数据集读取"现代爱情诗"，并按原始
-    experiment_3.py（L168-230）完全相同的规则清洗成一行一条记录。
-    输出列与 load_poetry 相同：group, poet, title, poem_id, line_no, text。
-
-    Args / 参数:
-        exclude_poets: poets to drop (exact name match), normally the Imagist poets,
-                       so nobody appears in both groups.
-                       要排除的诗人（姓名完全匹配），通常是意象派诗人，避免同一诗人出现在两组。
-        start_id:      first poem_id, so ids continue after the Imagist poems.
-                       第一首诗的 poem_id，使编号接在意象派诗歌之后、不重复。
-        group:         label written into the 'group' column.
-                       写入 group 列的组名。
-
-    Returns / 返回:
-        pd.DataFrame, one row per kept line. 每个保留下来的诗行一行。
-    """
-    # Download/load the dataset and convert to a DataFrame
-    # 下载/读取数据集并转成 DataFrame
-    merve = load_dataset('merve/poetry', split='train').to_pandas()
-    # Keep only Modern-age Love poems / 只保留"现代"时期的"爱情"类诗歌
-    merve = merve[(merve['age'] == 'Modern') & (merve['type'] == 'Love')]   # L168, L170
-    # Drop poets who are also in the Imagist corpus / 去掉同时出现在意象派语料里的诗人
-    merve = merve[~merve['author'].isin(list(exclude_poets))]                # L173: exact match
-
-    rows = []
-    # One poem per iteration; poem_id counts up from start_id
-    # 每次循环处理一首诗；poem_id 从 start_id 开始递增
-    for pid, (_, r) in enumerate(merve.iterrows(), start=start_id):
-        kept = []
-        # Split the poem into lines and clean each one
-        # 把整首诗按换行拆成诗行，逐行清洗
-        for line in r['content'].split('\n'):                                # L201
-            # Collapse double spaces, strip ends / 合并双空格并去掉首尾空白
-            line = line.replace('\n', ' ').replace('  ', ' ').strip()        # L212
-            # Remove asterisks (section markers) / 去掉星号（分节符）
-            line = line.replace('*', '').strip()                             # L213-214
-            # Skip empty lines and lines that are only a number (e.g. stanza numbers)
-            # 跳过空行和纯数字行（如节号）
-            if line == '' or line.isdigit() or line == ' ':                  # L219-223
-                continue
-            # Skip very short lines (5 characters or fewer)
-            # 跳过很短的行（不超过 5 个字符）
-            if not len(line) > 5:                                            # L224
-                continue
-            # Remove carriage returns / 去掉回车符
-            line = line.replace('\r', '')                                    # L226
-            # Skip copyright / reprint notices / 跳过版权或转载声明
-            if re.search('copyright', line, re.I) or re.search('reprint', line, re.I):  # L228-230
-                continue
-            kept.append(line)
-        # line_no is the position among the KEPT lines (after filtering)
-        # line_no 是过滤之后保留诗行中的序号
-        for i, line in enumerate(kept):
-            rows.append(dict(group=group, poet=r['author'], title=r['poem name'],
-                             poem_id=pid, line_no=i, text=line))
-    # Fixed column order so it matches load_poetry (checked in load_corpora)
-    # 固定列顺序，与 load_poetry 一致（load_corpora 中有 assert 检查）
-    return pd.DataFrame(rows, columns=['group', 'poet', 'title', 'poem_id', 'line_no', 'text'])
-
-
-
-
-
-
-
 def clean_line(line):
     """把一行诗里的任意连续空白归一为单个空格，并去掉首尾空白
     Collapse any run of whitespace in a line to a single space and strip both ends.
@@ -134,7 +66,7 @@ def is_valid(line):
     return True
 
 
-def load_poetry(path, group, line_sep):    # group: 即诗歌的分组 imagist, modern_love / the poem group
+def load_poetry(path, group, line_sep,dedup=True):    # group: 即诗歌的分组 imagist, modern_love / the poem group
     """读取并清洗诗歌 JSON。analysis_basis 默认 "lines"（一行一条记录），整首诗模式调用时传 "poems"。
     Read and clean a poetry JSON file into one row per line.
 
@@ -170,7 +102,10 @@ def load_poetry(path, group, line_sep):    # group: 即诗歌的分组 imagist, 
                 rows.append(dict(group=group, poet=poet, title=w['title'],
                 poem_id=poem_id, line_no=i, text=line))
             poem_id += 1
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows)
+    if dedup == True:
+        df =  df.drop_duplicates(subset=['text','group'])
+    return df
 
 # relative paths
 # 相对路径：脚本需在包含 data/、resources/ 的目录下运行
@@ -407,7 +342,7 @@ def plot_distributions(df_all, run_id, base_line,measures,settings=None):
 
 
 
-def load_corpora(imag_corpus,love_corpus):
+def load_corpora(corpus):
     """Load and clean both corpora for one run.
     为一次运行读取并清洗两个语料。
 
@@ -423,25 +358,18 @@ def load_corpora(imag_corpus,love_corpus):
     Returns / 返回: (df_imag, df_love), one row per line / 每行诗一条记录
     """
     # Imagist corpus: lines are separated by '*' / 意象派语料：诗行以 '*' 分隔
-    if imag_corpus == 'orig':
+    if corpus == 'orig':
         IMAG_PATH = f'data/some_imagists.json'
     else:
-        IMAG_PATH = f'data/some_imagists_{imag_corpus}.json'
+        IMAG_PATH = f'data/some_imagists_{corpus}.json'
     df_imag = load_poetry(IMAG_PATH, 'imagist', line_sep='*')
 
     # Love corpus / 爱情诗语料
-    if love_corpus =='orig':
-        # exclude Imagist poets and continue poem_id numbering after the Imagist poems
-        # 排除意象派诗人，并让 poem_id 接着意象派诗歌继续编号
-        df_love = load_love(exclude_poets=df_imag['poet'].unique(),
-                        start_id=df_imag['poem_id'].max() + 1)
-        # both tables must have identical columns before concatenation
-        # 合并前两表的列必须完全一致
-        assert list(df_love.columns) == list(df_imag.columns)
-    else:
         # new Love files separate lines with newlines / 新的爱情诗文件用换行分隔诗行
-        LOVE_PATH = f'data/modern_love_{love_corpus}.json'
-        df_love = load_poetry(LOVE_PATH, 'modern_love', line_sep='\n')
+    LOVE_PATH = f'data/modern_love_{corpus}.json'
+    if corpus == 'orig' and not os.path.exists(LOVE_PATH):
+        save_love()
+    df_love = load_poetry(LOVE_PATH, 'modern_love', line_sep='\n')
     return df_imag,df_love
 
 
@@ -450,7 +378,7 @@ def load_corpora(imag_corpus,love_corpus):
     #print(len(df_all))
     #df_all = df_all.drop_duplicates(subset=['group','text'])
     #print(len(df_all))
-def get_metrics(metrics_key,e_formula,df_imag,df_love,imag_corpus,love_corpus):
+def get_metrics(metrics_key,e_formula,df_imag,df_love,corpus):
     """Return all lines with all metrics, using caches where possible.
     返回带全部指标的所有诗行，尽量使用缓存。
 
@@ -480,8 +408,8 @@ def get_metrics(metrics_key,e_formula,df_imag,df_love,imag_corpus,love_corpus):
 
     # Step 2: load cached embeddings if they exist / 第 2 步：如有缓存向量则读取
     #os.makedirs('data/embeddings', exist_ok=True)
-    love_path = f"data/embeddings/love_{love_corpus}_embeddings.npy"
-    imag_path = f"data/embeddings/imag_{imag_corpus}_embeddings.npy"
+    love_path = f"data/embeddings/love_{corpus}_embeddings.npy"
+    imag_path = f"data/embeddings/imag_{corpus}_embeddings.npy"
 
     love_emb = np.load(love_path) if os.path.exists(love_path) else None
     imag_emb = np.load(imag_path) if os.path.exists(imag_path) else None
@@ -588,15 +516,13 @@ def take_record(df_all,settings,tests_df,fig_path,run_id,metrics_key):
     Returns / 返回: None
     """
 
-def exp_start(imag_corpus='orig', love_corpus='orig', base_line='orig', e_formula='orig'):
+def exp_start(corpus='final', base_line='orig', e_formula='orig'):
     """Run the whole Experiment III pipeline for one combination of settings.
     用一组设置运行完整的实验三流程。
 
     Args / 参数:
-        imag_corpus: 'orig' or the suffix of data/some_imagists_<x>.json: 'orig','final'
+        corpus: 'orig' or the suffix of data/some_imagists_<x>.json: 'orig','final'
                      'orig' 或 data/some_imagists_<x>.json 的后缀
-        love_corpus: 'orig' (merve/poetry) or the suffix of data/modern_love_<x>.json: 'orig','new','final'
-                     'orig'（merve/poetry）或 data/modern_love_<x>.json 的后缀
         base_line:   'computed' or 'three'
                      'computed' 或 'three'
         e_formula:   'orig' = upstream softmax entropy, 'paper' = |e|/sum|e| as in the paper
@@ -606,15 +532,15 @@ def exp_start(imag_corpus='orig', love_corpus='orig', base_line='orig', e_formul
     """
     # Settings dict and a run_id that encodes them (used for cache / figure file names)
     # 设置字典，以及编码这些设置的 run_id（用于缓存和图片文件名）
-    settings = dict(imag_corpus=imag_corpus, love_corpus=love_corpus,
-                    base_line=base_line, e_formula=e_formula)
-    metrics_key = f"imag_{imag_corpus}_love_{love_corpus}_entropy_{e_formula}"  # names the metrics CSV
-    run_id = f"{metrics_key}_base_{base_line}"                                  # names figures and the record
+    settings = dict(corpus = corpus, base_line=base_line, e_formula=e_formula)
+    metrics_key = f"corpus_{corpus}_entropy_{e_formula}"  # names the metrics CSV
+    run_id = metrics_key                                  # names figures and the record
 
     # Step 1: data / 第 1 步：读取数据
-    df_imag, df_love = load_corpora(imag_corpus, love_corpus)
+    imag_corpus, love_corpus = f"imag_{corpus}",f"love_{corpus}"
+    df_imag, df_love = load_corpora(corpus)
     # Step 2: metrics / 第 2 步：计算指标
-    df_all = get_metrics(metrics_key,e_formula,df_imag,df_love,imag_corpus,love_corpus)
+    df_all = get_metrics(metrics_key,e_formula,df_imag,df_love,corpus)
     scored = df_all.dropna(subset=['imag_norm'])
     df_imag = df_all[df_all['group'] == 'imagist']        # re-split: these now have the metrics / 重新拆分（现在带有指标）
     df_love = df_all[df_all['group'] == 'modern_love']
@@ -630,8 +556,8 @@ def exp_start(imag_corpus='orig', love_corpus='orig', base_line='orig', e_formul
         'run_id': run_id,
         'settings': settings,                                   # your grid dict / 本次运行的参数组合
         'n_imag': len(df_imag), 'n_love': len(df_love),
-        'top10':    scored.nlargest(10, 'imag_norm').to_dict('records'),   # most imageable / 意象性最高的 10 行
-        'bottom10': scored.nsmallest(10, 'imag_norm').to_dict('records'),  # least imageable / 意象性最低的 10 行
+        #'top10':    scored.nlargest(10, 'imag_norm').to_dict('records'),   # most imageable / 意象性最高的 10 行
+        #'bottom10': scored.nsmallest(10, 'imag_norm').to_dict('records'),  # least imageable / 意象性最低的 10 行
         'tests': tests_df.to_dict('records'),                                # list of {'measure','t','p','U','p_U'}
         'figure': fig_path,
         'metrics_file':f"data/measures/{metrics_key}_metrics.csv",     # save df_all there, path only in json / 只记录路径

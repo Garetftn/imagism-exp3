@@ -8,12 +8,10 @@ from experiment_3_replication_commented import exp_start
 # corpus = original , entropy = formula from paper : isolate differences from calculation
 # corpus = revised , entroy = formula from paper : observe differences from corpus
 
-grid = dict(imag_corpus=['orig', 'final'],
-            love_corpus=['orig', 'final'],
-            base_line=['orig','computed','three'],
+grid = dict(corpus=['orig', 'final'],
             e_formula=['orig', 'paper'])
 
-# skip runs already in the log, so you can stop and restart
+# skip runs already in the log
 done = set()
 if os.path.exists('results/exp3_runs.jsonl'):
     with open('results/exp3_runs.jsonl', encoding='utf-8') as f:
@@ -21,7 +19,7 @@ if os.path.exists('results/exp3_runs.jsonl'):
 
 for combo in product(*grid.values()):
     cfg = dict(zip(grid, combo))
-    run_id = 'imag_{imag_corpus}_love_{love_corpus}_base_{base_line}_entropy_{e_formula}'.format(**cfg)
+    run_id = 'corpus_{corpus}_entropy_{e_formula}'.format(**cfg)
     if run_id in done:
         print('skip', run_id); continue
     print('run ', run_id)

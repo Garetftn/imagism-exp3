@@ -11,7 +11,7 @@ import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap
 from experiment_3_replication_commented import test
 
-ORIG = 'imag_orig_love_orig_entropy_orig_base_computed'   # the "original result" every run is compared to
+ORIG = 'corpus_orig_entropy_orig'   # the "original result" every run is compared to
 ORIG_METRICS = ORIG.rsplit('_base_', 1)[0]                # metrics CSVs are named without base_line
 measures = ['norm', 'entropy', 'sparsity', 'imag_norm', 'visual_norm', 'concrete_norm']
 os.makedirs('figs/compare', exist_ok=True)
@@ -25,8 +25,8 @@ tests = pd.DataFrame([dict(t, run_id=rid) for rid in run_ids for t in runs[rid][
 
 # 1. heat map: how much each run changes the original result, recomputed from the metrics files
 #    each kind of number is compared in the way that suits it (see the note printed on the figure)
-heat_runs = ['imag_orig_love_orig_entropy_paper',     # metrics keys: only the entropy formula changed
-             'imag_final_love_final_entropy_paper']   # final corpora + paper entropy
+heat_runs = ['corpus_orig_entropy_paper',     # metrics keys: only the entropy formula changed
+             'corpus_final_entropy_paper']   # final corpora + paper entropy
 
 def run_tests(key):
     m = pd.read_csv(f'data/measures/{key}_metrics.csv', encoding='utf-8-sig')
@@ -51,7 +51,7 @@ def panels(key, r):
 tabs = {key: panels(key, r) for key, r in res.items()}
 
 # readable labels for the figure (keys stay in the file names and the CSV)
-run_labels = {'imag_orig_love_orig_entropy_paper':   'Paper entropy formula only',
+run_labels = {'corpus_orig_entropy_paper':   'Paper entropy formula only',
               'imag_final_love_final_entropy_paper': 'Final corpora + paper entropy'}
 measure_labels = ['CLIP\nnorm', 'CLIP\nentropy', 'CLIP\nsparsity', 'Imageability\n(MRC)', 'Visuality\n(Lancaster)', 'Concreteness\n(Brysbaert)']
 rows = [("Change in effect size\n(run − original)", '{:+.3f}'),
@@ -92,6 +92,41 @@ with plt.rc_context({'font.family': ['Arial', 'DejaVu Sans', 'sans-serif'], 'fon
     fig.subplots_adjust(left=0.17, right=0.93, top=0.88, bottom=0.16)
     for ext in ['png', 'pdf']:
         fig.savefig(f'figs/compare/heatmap_change_vs_original.{ext}', dpi=300, facecolor='white')
+    plt.close(fig)
+# 1b. table of the raw test statistics: original, run and run − original, for t, U, d and AUC
+diff_rows = []
+for key, r in res.items():
+    for m, label in zip(measures, measure_labels):
+        row = {'run': run_labels.get(key, key), 'measure': label.replace('\n', ' ')}
+        for stat, name in [('t', 't'), ('U', 'U'), ('Cohens d', 'd'), ('auc', 'AUC')]:
+            o, v = float(base.loc[m, stat]), float(r.loc[m, stat])
+            row.update({f'{name} orig': o, f'{name} run': v, f'Δ{name}': v - o})
+        diff_rows.append(row)
+diff = pd.DataFrame(diff_rows)
+diff.to_csv('figs/compare/test_differences.csv', index=False)
+
+fmt = {'t': '{:.2f}', 'U': '{:,.0f}', 'd': '{:.3f}', 'AUC': '{:.3f}'}
+cells = diff[['run', 'measure']].copy()
+for name, f_ in fmt.items():
+    cells[f'{name} orig'] = diff[f'{name} orig'].map(f_.format)
+    cells[f'{name} run'] = diff[f'{name} run'].map(f_.format)
+    cells[f'Δ{name}'] = diff[f'Δ{name}'].map(lambda v, f_=f_: '0' if f_.format(abs(v)).strip('0.,') == '' else ('+' if v > 0 else '−') + f_.format(abs(v)))
+cells.loc[cells['run'].duplicated(), 'run'] = ''              # print each run name once
+with plt.rc_context({'font.family': ['Arial', 'DejaVu Sans'], 'font.size': 10}):
+    fig, ax = plt.subplots(figsize=(20, 0.32 * (len(cells) + 1) + 1.2))
+    tb = ax.table(cellText=cells.values, colLabels=list(cells.columns), bbox=[0, 0, 1, 1], cellLoc='center')
+    tb.auto_set_font_size(False); tb.set_fontsize(9.5)
+    for (r_, c), cell in tb.get_celld().items():
+        cell.set_edgecolor('#CFCECE')
+        if r_ == 0: cell.set(facecolor='#0F4D92'); cell.get_text().set(color='white', fontweight='bold')
+        elif cells.columns[c].startswith('Δ'): cell.set(facecolor='#F2F2F2'); cell.get_text().set(fontweight='bold')
+    tb.auto_set_column_width(range(len(cells.columns)))
+    ax.set_axis_off()
+    ax.set_title('Test statistics per run: original, run, and raw difference (Δ = run − original)', loc='left', fontweight='bold')
+    fig.text(0.0, -0.02, 't: two-sample t-test; U: Mann-Whitney U; d: Cohen\'s d; AUC = U / (n_imag · n_love). '
+             't and U also grow with the number of lines, so compare d and AUC across runs with different corpora.',
+             fontsize=9, color='#4D4D4D', va='top')
+    fig.savefig('figs/compare/test_differences.png', dpi=300, bbox_inches='tight', facecolor='white')
     plt.close(fig)
 
 # 2. top 10 / bottom 10 lines (by imag_norm, as in take_record) of every run, as a table:
@@ -145,7 +180,7 @@ dumb_labels = {k: v.replace(' + ', ' +\n') for k, v in dumb_labels.items()}
 # The reference uses the run's own entropy formula, because softmax and |e|/sum|e| entropy are on different scales
 # (the other five measures don't depend on the formula, so their reference is the same for every run).
 def ref_stats(formula):
-    m = pd.read_csv(f'data/measures/imag_orig_love_orig_entropy_{formula}_metrics.csv', encoding='utf-8-sig')
+    m = pd.read_csv(f'data/measures/corpus_orig_entropy_{formula}_metrics.csv', encoding='utf-8-sig')
     return m[measures].mean(), m[measures].std()
 refs = {k: ref_stats(k.split('_entropy_')[1]) for k in dumb_runs}
 std = lambda k, m, v: (v - refs[k][0][m]) / refs[k][1][m]
